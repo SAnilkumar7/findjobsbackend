@@ -12,7 +12,12 @@
 # from fastapi import FastAPI
 # from fastapi.middleware.cors import CORSMiddleware
 # from fastapi.middleware.gzip import GZipMiddleware
+# from slowapi import _rate_limit_exceeded_handler
+# from slowapi.errors import RateLimitExceeded
 # from database import init_db, delete_expired_jobs
+# # Top-level auth.py (JWT module). Only the name "limiter" is imported,
+# # so it does not clash with "from routers import auth" below.
+# from auth import limiter
 # from routers import auth, packages, jobs, payments, access, admin, otp, password_reset, referrals  # ADDED referrals
 
 
@@ -43,6 +48,10 @@
 #     version="1.0.0",
 #     lifespan=lifespan,
 # )
+
+# # Rate limiting (limits are applied per endpoint with @limiter.limit(...) in the routers)
+# app.state.limiter = limiter
+# app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # # Compress large responses (job lists with poster images)
 # app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -75,9 +84,14 @@
 # app.include_router(referrals.public_router)   # ADDED
 # app.include_router(referrals.admin_router)    # ADDED
 
-# @app.get("/api/health")
+
+# # GET and HEAD both allowed: UptimeRobot's free plan checks with HEAD.
+# # No DB query here on purpose, so pings never wake Neon.
+# @app.api_route("/api/health", methods=["GET", "HEAD"])
 # async def health_check():
 #     return {"status": "ok", "service": "jobaccess-fastapi"}
+
+
 
 
 
@@ -106,6 +120,7 @@ from database import init_db, delete_expired_jobs
 # Top-level auth.py (JWT module). Only the name "limiter" is imported,
 # so it does not clash with "from routers import auth" below.
 from auth import limiter
+import smepay_client  # ADDED (SMEPay payments): closed cleanly on shutdown
 from routers import auth, packages, jobs, payments, access, admin, otp, password_reset, referrals  # ADDED referrals
 
 
@@ -128,11 +143,12 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(_expiry_loop())
     yield
     task.cancel()
+    await smepay_client.close_client()  # ADDED (SMEPay payments)
 
 
 app = FastAPI(
     title="Paid Job-Access Platform API",
-    description="High-performance async FastAPI backend with PostgreSQL and Razorpay integration",
+    description="High-performance async FastAPI backend with PostgreSQL and SMEPay integration",
     version="1.0.0",
     lifespan=lifespan,
 )

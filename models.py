@@ -216,8 +216,6 @@
 
 
 
-
-
 """
 PostgreSQL SQLAlchemy 2.0 Async Models
 Enforces unique constraints on payment_id and (user_id, package_id)
@@ -319,7 +317,6 @@ class Job(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     poster_image = Column(String(1000), nullable=True)
-    rating = Column(Integer, nullable=False, default=0, server_default="0")  # ADDED (stars): 0 = none, 1-3 stars chosen by admin
 
     images = relationship("JobImage", back_populates="job", cascade="all, delete-orphan")
 
@@ -417,4 +414,29 @@ class AuthAttempt(Base):
 
     __table_args__ = (
         UniqueConstraint("scope", "identifier", name="uq_auth_attempt_scope_identifier"),
+    )
+
+
+# ------------------------------------------------------------------
+# ADDED (SMEPay payments): one row per SMEPay checkout attempt (a "pending order").
+# The existing `payments` table above is still written ONLY when a payment is verified
+# as successful, exactly like before, so history, access and referral logic stay unchanged.
+# The table is created automatically on the next start by init_db() (Base.metadata.create_all).
+# ------------------------------------------------------------------
+class SmepayOrder(Base):
+    __tablename__ = "smepay_orders"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    our_ref = Column(String(64), unique=True, nullable=False, index=True)   # random, unguessable
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_id = Column(String, ForeignKey("packages.id"), nullable=False)
+    amount = Column(Numeric(10, 2), nullable=False)                         # price taken from OUR DB
+    smepay_slug = Column(String(255), nullable=True, index=True)            # returned by SMEPay
+    status = Column(String(20), default="CREATED", nullable=False)          # CREATED / SUCCESS / FAILED
+    last_checked_at = Column(DateTime, nullable=True)                       # throttles status checks
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    paid_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("idx_smepay_user_status_created", "user_id", "status", "created_at"),
     )
