@@ -372,8 +372,6 @@
 
 
 
-
-
 """
 FastAPI Payments Router  -  SMEPay version (replaces the Razorpay version).
 Put this file at backend/routers/payments.py (replace the old one).
@@ -405,6 +403,7 @@ import json
 import logging
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -565,13 +564,18 @@ async def settle(our_ref: str, db: AsyncSession, user_id: Optional[str] = None) 
         return "CREATED"  # checked very recently; the caller will poll again shortly
 
     # ---- phase 2: ask SMEPay (NO database connection is held) ----
+    started = time.perf_counter()
     try:
         data = await smepay_client.get_status(our_ref)
     except Exception as e:
         # 404 right after creation / transient errors: just try again on the next poll
-        logger.warning("SMEPay status check failed for %s: %s", our_ref, e)
+        logger.warning("SMEPay status check failed for %s after %.1fs: %s",
+                       our_ref, time.perf_counter() - started, e)
         return "CREATED"
     verdict = smepay_client.interpret(data, amount, our_ref)
+    # Timeline log: shows exactly when SMEPay starts reporting the payment as paid
+    logger.info("SMEPay status order=%s payment_status=%s verdict=%s took=%.2fs",
+                our_ref, data.get("payment_status"), verdict, time.perf_counter() - started)
 
     # ---- phase 3: act on the verdict ----
     if verdict == "SUCCESS":
@@ -859,6 +863,8 @@ async def smepay_webhook(request: Request, db: AsyncSession = Depends(get_db)):
                 )
                 found_refs = list(res.scalars().all())
                 await db.rollback()
+                logger.info("webhook received: refs=%s matched=%s status=%s",
+                            refs, found_refs, payload.get("status") if isinstance(payload, dict) else None)
                 for ref in found_refs:
                     await settle(ref, db)
     except Exception:

@@ -100,10 +100,9 @@
 
 
 
-
-
 import os
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
@@ -145,6 +144,11 @@ async def lifespan(app: FastAPI):
     task.cancel()
     await smepay_client.close_client()  # ADDED (SMEPay payments)
 
+
+# Show INFO lines from the payment code (status timeline, webhook arrivals); everything else stays quiet.
+logging.basicConfig(level=logging.WARNING)
+for _name in ("payments", "smepay", "referrals"):
+    logging.getLogger(_name).setLevel(logging.INFO)
 
 app = FastAPI(
     title="Paid Job-Access Platform API",
