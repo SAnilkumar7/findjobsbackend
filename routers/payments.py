@@ -539,6 +539,7 @@ async def settle(our_ref: str, db: AsyncSession, user_id: Optional[str] = None) 
     # Copy plain values first: after the connection is released we must not touch ORM objects.
     order_status = order.status
     order_pk, pay_user_id, package_id = order.id, order.user_id, order.package_id
+    order_created = order.created_at
     amount = Decimal(order.amount).quantize(Decimal("0.01"))
     if order_status != "CREATED":
         await db.commit()
@@ -572,8 +573,10 @@ async def settle(our_ref: str, db: AsyncSession, user_id: Optional[str] = None) 
         return "CREATED"
     verdict = smepay_client.interpret(data, amount, our_ref)
     # Timeline log: shows exactly when SMEPay starts reporting the payment as paid
-    logger.info("SMEPay status order=%s payment_status=%s verdict=%s took=%.2fs",
-                our_ref, data.get("payment_status"), verdict, time.perf_counter() - started)
+    age = int((datetime.utcnow() - order_created).total_seconds())
+    logger.info("SMEPay status order=%s age=%ds payment_status=%s amount=%s verdict=%s took=%.2fs keys=%s",
+                our_ref, age, data.get("payment_status"), data.get("amount"), verdict,
+                time.perf_counter() - started, sorted(data.keys()))
 
     # ---- phase 3: act on the verdict ----
     if verdict == "SUCCESS":
@@ -596,7 +599,8 @@ async def settle(our_ref: str, db: AsyncSession, user_id: Optional[str] = None) 
             .values(status="SUCCESS", paid_at=datetime.utcnow())
         )
         await db.commit()
-        logger.info("Order %s paid (utr=%s)", our_ref, data.get("utr"))
+        logger.info("Order %s PAID and unlocked, %ds after the order was created (utr=%s)",
+                    our_ref, age, data.get("utr"))
         return "SUCCESS"
 
     if verdict == "MISMATCH":

@@ -147,25 +147,26 @@ async def _get_token(force: bool = False) -> str:
         return tok
 
 
-async def _send(path: str, body: dict) -> httpx.Response:
+async def _send(path: str, body: dict, timeout: Optional[float] = None) -> httpx.Response:
     full = {**body, "client_id": _cfg("SMEPAY_CLIENT_ID")}
+    extra = {"timeout": timeout} if timeout else {}
     async with _get_sem():
         resp: Optional[httpx.Response] = None
         for attempt in range(2):
             token = await _get_token(force=(attempt == 1))
             resp = await _get_client().post(
-                f"{_base()}{path}", json=full, headers={"Authorization": f"Bearer {token}"}
+                f"{_base()}{path}", json=full, headers={"Authorization": f"Bearer {token}"}, **extra
             )
             if resp.status_code != 401:  # 401 once -> log in again and retry the call once
                 return resp
         return resp  # type: ignore[return-value]
 
 
-async def _post(path: str, body: dict, retries: int) -> dict:
+async def _post(path: str, body: dict, retries: int, timeout: Optional[float] = None) -> dict:
     last: Exception = SMEPayError("network_error", f"request to {path} failed")
     for attempt in range(retries + 1):
         try:
-            resp = await _send(path, body)
+            resp = await _send(path, body, timeout)
         except httpx.TransportError as e:
             last = SMEPayError("network_error", f"could not reach SMEPay ({path}): {type(e).__name__}")
         else:
@@ -214,7 +215,9 @@ async def initiate_payment(slug: str) -> dict:
 
 async def get_status(our_ref: str) -> dict:
     """Server-to-server payment status for our order reference (read-only, safe to retry)."""
-    return await _post("/api/external/order/status", {"external_reference_id": our_ref}, retries=2)
+    # Short timeout + one retry: a slow SMEPay reply must never block a payment check for a minute.
+    # (The browser asks again every 2 seconds anyway.)
+    return await _post("/api/external/order/status", {"external_reference_id": our_ref}, retries=1, timeout=8.0)
 
 
 _SUCCESS = {"SUCCESS", "SETTLED"}
